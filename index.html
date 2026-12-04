@@ -420,6 +420,7 @@ const spBusy = () => !!(G.sp && G.sp.phase === 'play' && (G.sp.blob || G.sp.dock
 function cleanup() {
   if (G.au) { try { G.au.el.pause(); } catch (e) {} G.au = null; }
   try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) {}
+  if (typeof pvStop === 'function') pvStop();
   const sp = G.sp;
   if (sp) {
     clearInterval(sp.timer); clearInterval(sp.stepTimer); try { sp.npc && sp.npc.pause(); } catch (e) {}
@@ -752,12 +753,13 @@ function panelSpeaking(idx) {
     return;
   }
   const sc = (scripts[idx] || scripts[0]).turns;
-  G.sp = { phase: 'intro', idx: 0, segs: [], done: false, busy: false, blob: null, showMy: false, sc, pick: idx, setNo: (scripts[idx] || scripts[0]).set_no, bg: (scripts[idx] || scripts[0]).bg_url || '' };
+  G.sp = { phase: 'intro', idx: 0, segs: [], done: false, busy: false, blob: null, showMy: false, pvOpen: false, sc, pick: idx, setNo: (scripts[idx] || scripts[0]).set_no, bg: (scripts[idx] || scripts[0]).bg_url || '' };
   el.innerHTML = `<div class="fade">
     ${G.user ? '' : '<p class="chip" style="margin:0 2px 10px">게스트 모드 · 결과는 저장되지 않아요</p>'}
     ${scripts.length > 1 ? `<div style="display:flex;align-items:center;gap:8px;margin:0 2px 10px"><b class="serif">🗣️ ${esc((scripts[idx] || scripts[0]).title || '말하기 ' + ((idx || 0) + 1))}</b><button class="btn btn-ghost btn-sm" data-act="spList" style="margin-left:auto">다른 말하기 고르기</button></div>` : ''}
     ${stageHtml()}
     <div class="card myline" id="myBox" hidden><div class="ml-head"><b>🗨️ 내가 말할 대사</b><button class="btn btn-ghost btn-sm" id="myTog" data-act="toggleMy">보기</button></div><div class="ml-text" id="myText"></div></div>
+    <div class="card pvcard" style="margin-top:14px"><button class="btn btn-ghost btn-block" id="pvTog" data-act="pvToggle">📜 전체 대화 대사 보기 ▾</button><div id="pvList" class="pvlist" hidden></div></div>
     ${micNotice()}
     <div class="dock">
       <div class="dock-st" id="dockSt"></div>
@@ -765,6 +767,7 @@ function panelSpeaking(idx) {
       <input type="file" id="recFile" accept="audio/*" ${/Android/i.test(navigator.userAgent) ? 'capture' : ''} hidden>
       <div class="dock-btns" id="dockBtns">
         <button class="dbtn ok" id="bStart" data-act="startSp"><span>▶</span>시작</button>
+        <button class="dbtn" id="bPrev" data-act="pvPlay"><span>▶</span>미리듣기</button>
         <button class="dbtn rec" id="bRec" data-act="rec"><span>🎤</span>녹음</button>
         <button class="dbtn" id="bStop" data-act="stop"><span>⏹</span>멈춤</button>
         <button class="dbtn" id="bRe" data-act="rerec"><span>🔁</span>재녹음</button>
@@ -774,20 +777,27 @@ function panelSpeaking(idx) {
       </div>
       <div style="text-align:center;margin-top:8px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" data-act="micTest">🎙️ 마이크 점검</button><button class="btn btn-ghost btn-sm" data-act="fileRec">🎧 녹음 앱·파일로 대신하기</button></div></div></div>`;
   $('#recFile').addEventListener('change', onRecFile);
-  paintStage(); setDock('start');
+  paintStage(); setDock('start'); prefetchNpc(G.sp);
 }
-function playNpc() {
-  const sp = G.sp; if (!sp || sp.done) return;
-  const t = sp.sc[sp.idx];
+async function playNpc() {
+  const sp = G.sp; if (!sp || sp.done || sp.phase === 'intro') return;
+  const t = sp.sc[sp.idx], idx = sp.idx;
   try { sp.npc && sp.npc.pause(); speechSynthesis.cancel(); } catch (e) {}
+  const fallback = () => { if (G.sp === sp && sp.idx === idx && sp.dock !== 'rec') speak(t.npc_line, ttsProf(t)); };
   if (t.npc_audio_url) {
-    const a = new Audio(t.npc_audio_url); sp.npc = a;
-    a.onerror = () => { if (G.sp === sp) speak(t.npc_line, ttsProf(t)); };
-    a.play().catch(() => { if (G.sp === sp) speak(t.npc_line, ttsProf(t)); });
-  } else speak(t.npc_line, ttsProf(t));
+    const a = new Audio(t.npc_audio_url); sp.npc = a; a.onerror = fallback; a.play().catch(fallback); return;
+  }
+  if (G.aiOff) return fallback();
+  const btn = $('#stListen'); if (btn) btn.textContent = '🔊 준비 중…';
+  const src = await Promise.race([aiLine('npc', sp.setNo, t.turn_no), sleep(9000).then(() => 'timeout')]);
+  const b2 = $('#stListen'); if (b2) b2.textContent = '🔊 듣기';
+  if (G.sp !== sp || sp.idx !== idx || sp.dock === 'rec') return;
+  if (!src || src === 'timeout') return fallback();
+  const a = new Audio(src); sp.npc = a; a.onerror = fallback; a.play().catch(fallback);
 }
 function startSpeaking() {
   if (!navigator.mediaDevices || !window.MediaRecorder) { toast('이 브라우저는 녹음을 지원하지 않아요. 최신 Chrome 또는 Safari를 사용해 주세요.', 4500); return; }
+  pvStop();
   const sp = G.sp; sp.phase = 'play'; sp.idx = 0; sp.segs = []; sp.done = false;
   showTurn(0);
 }
@@ -813,7 +823,7 @@ async function againSp() {
   viewUnit('speaking');
 }
 /* ───────── TTS: 등장인물 특성(성별·목소리톤·연령)에 따라 목소리 선택 + 높낮이·속도 조절 ───────── */
-const TTS_F = /sunhi|jimin|seohyeon|soonbok|yujin|yuna|sora|female|여성|여자|google\s*한국어/i, TTS_M = /injoon|bongjin|gookmin|hyunsu|minsu|\bmale\b|남성|남자/i;
+const TTS_F = /heami|sunhi|jimin|seohyeon|soonbok|yujin|yuna|sora|female|여성|여자|google\s*한국어/i, TTS_M = /injoon|bongjin|gookmin|hyunsu|minsu|\bmale\b|남성|남자/i;
 const ttsGender = v => TTS_F.test(v.name) ? 'f' : (TTS_M.test(v.name) ? 'm' : '');
 function ttsPlan(p) {
   p = p || {};
@@ -841,10 +851,62 @@ function speak(text, prof, onend, keep) {
     speechSynthesis.speak(u);
   } catch (e) { done(); }
 }
+function playB64(r) { try { const a = new Audio('data:' + r.mime + ';base64,' + r.data); a.play().catch(() => {}); return a; } catch (e) { return null; } }
+/* AI 목소리 (서버에서 Gemini TTS로 생성 · 같은 문장은 서버/브라우저에 저장해 재사용) */
+const TTS_C = new Map(), sleep = ms => new Promise(r => setTimeout(r, ms));
+function aiLine(who, setNo, turnNo) {
+  const u = G.unit.unit_id, key = [u, setNo, turnNo, who].join('|');
+  if (G.aiOff) return Promise.resolve(null);
+  if (!TTS_C.has(key)) {
+    TTS_C.set(key, api('api_ttsLine', u, setNo, turnNo, who).then(r => { G.aiFail = 0; return 'data:' + r.mime + ';base64,' + r.data; })
+      .catch(() => { TTS_C.delete(key); G.aiFail = (G.aiFail || 0) + 1; if (G.aiFail >= 2 && !G.aiOff) { G.aiOff = true; toast('AI 목소리를 쓸 수 없어 기기 기본 음성으로 읽어 드려요.', 4000); } return null; }));
+  }
+  return TTS_C.get(key);
+}
+async function prefetchNpc(sp) { for (const t of sp.sc) { if (G.sp !== sp || G.aiOff) return; if (!t.npc_audio_url) await aiLine('npc', sp.setNo, t.turn_no); } }
+/* 대화 전체 미리듣기 (상대 대사 → 내가 말할 대사 순서로 이어서 재생) */
+const PVS = { run: 0, on: false, a: null };
+function pvUi(state) { const b = $('#bPrev'); if (b) b.innerHTML = state === 'on' ? '<span>⏹</span>정지' : state === 'wait' ? '<span>⏳</span>준비 중' : '<span>▶</span>미리듣기'; }
+function pvMark(n) {
+  document.querySelectorAll('.pvln.now').forEach(e => e.classList.remove('now'));
+  const e = n >= 0 ? document.querySelector(`[data-pv="${n}"]`) : null; if (e) { e.classList.add('now'); e.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+}
+function pvStop() { PVS.run++; PVS.on = false; try { speechSynthesis.cancel(); if (PVS.a) PVS.a.pause(); } catch (e) {} pvUi('off'); pvMark(-1); }
+async function pvPlay() {
+  if (PVS.on) return pvStop();
+  const sp = G.sp; if (!sp || sp.dock === 'rec') return;
+  try { sp.npc && sp.npc.pause(); speechSynthesis.cancel(); } catch (e) {}
+  const run = ++PVS.run; PVS.on = true; pvUi('wait');
+  const seq = []; sp.sc.forEach(t => { seq.push({ k: 'npc', t, text: t.npc_line, audio: t.npc_audio_url, prof: ttsProf(t) }); seq.push({ k: 'me', t, text: t.my_line, prof: { gender: '여', age: '청년' } }); });
+  const ready = seq.map(() => { let r; const p = new Promise(x => r = x); return { p, r }; }), need = [];
+  seq.forEach((s, i) => { if (s.audio || G.aiOff) ready[i].r(null); else need.push(i); });
+  let qi = 0; const worker = async () => { while (qi < need.length) { const i = need[qi++]; ready[i].r(await aiLine(seq[i].k, sp.setNo, seq[i].t.turn_no)); } };
+  worker(); worker(); worker();
+  for (let n = 0; n < seq.length; n++) {
+    if (run !== PVS.run) return;
+    const s = seq[n]; pvUi('wait'); const src = await ready[n].p;
+    if (run !== PVS.run) return;
+    pvUi('on'); pvMark(n);
+    await new Promise(done => {
+      const fb = () => speak(s.text, s.prof, done, true), url = s.audio || src;
+      if (url) { const a = new Audio(url); PVS.a = a; a.onended = done; a.onerror = fb; a.play().catch(fb); } else fb();
+    });
+    if (run !== PVS.run) return;
+    await sleep(s.k === 'npc' ? 350 : 450);
+  }
+  if (run === PVS.run) { PVS.on = false; pvUi('off'); pvMark(-1); }
+}
+function pvDraw() {
+  const sp = G.sp, box = $('#pvList'), tg = $('#pvTog'); if (!sp || !box) return;
+  box.hidden = !sp.pvOpen; if (tg) tg.textContent = sp.pvOpen ? '📜 전체 대화 대사 닫기 ▴' : '📜 전체 대화 대사 보기 ▾';
+  if (!sp.pvOpen) return;
+  box.innerHTML = sp.sc.map(t => `<div class="pvln npc"><b>${esc(t.character_name || '상대')}${t.character_title ? ' · ' + esc(t.character_title) : ''}</b>${esc(t.npc_line)}</div><div class="pvln me"><b>나 (내가 말할 대사)</b>${esc(t.my_line)}</div>`).join('');
+  box.querySelectorAll('.pvln').forEach((e, n) => e.dataset.pv = n);
+}
 function setDock(phase) {
   const sp = G.sp; if (!sp) return; sp.dock = phase;
-  const show = { start: ['bStart'], idle: ['bRec', 'bStop', 'bRe', 'bSave'], rec: ['bRec', 'bStop', 'bRe', 'bSave'], ready: ['bRec', 'bStop', 'bRe', 'bSave'], busy: ['bRec', 'bStop', 'bRe', 'bSave'], done: ['bAgain', 'bSub'] }[phase] || [];
-  ['bStart', 'bRec', 'bStop', 'bRe', 'bSave', 'bAgain', 'bSub'].forEach(id => { const b = $('#' + id); if (b) b.hidden = show.indexOf(id) < 0; });
+  const show = { start: ['bStart', 'bPrev'], idle: ['bRec', 'bStop', 'bRe', 'bSave'], rec: ['bRec', 'bStop', 'bRe', 'bSave'], ready: ['bRec', 'bStop', 'bRe', 'bSave'], busy: ['bRec', 'bStop', 'bRe', 'bSave'], done: ['bAgain', 'bSub'] }[phase] || [];
+  ['bStart', 'bPrev', 'bRec', 'bStop', 'bRe', 'bSave', 'bAgain', 'bSub'].forEach(id => { const b = $('#' + id); if (b) b.hidden = show.indexOf(id) < 0; });
   const bx = $('#dockBtns'); if (bx) bx.style.setProperty('--n', show.length);
   const on = (id, f) => { const b = $('#' + id); if (b) b.disabled = !f; };
   on('bRec', phase === 'idle'); on('bStop', phase === 'rec'); on('bRe', phase === 'ready'); on('bSave', phase === 'ready'); on('bSub', phase === 'done');
@@ -860,6 +922,7 @@ function pickMime() {
 }
 async function startRec() {
   const sp = G.sp; if (!sp || sp.busy) return;
+  pvStop();
   try { speechSynthesis.cancel(); sp.npc && sp.npc.pause(); } catch (e) {}
   try { sp.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
   catch (e) { micModal(e); return; }
@@ -1169,6 +1232,8 @@ const ACT = {
   tts: t => speak(t.dataset.text),
   retrySp: () => { const k = G.sp && G.sp.pick; viewUnit('speaking'); if (k != null && (G.unit.scripts || []).length > 1) panelSpeaking(k); },
   pickAudio: t => panelListening(+t.dataset.i),
+  pvPlay: () => pvPlay(),
+  pvToggle: () => { if (G.sp) { G.sp.pvOpen = !G.sp.pvOpen; pvDraw(); } },
   pickSet: t => panelSpeaking(+t.dataset.i),
   spList: async () => { if (spBusy() && !(await askConfirm('녹음한 내용이 사라져요. 목록으로 돌아갈까요?', '이동'))) return; cleanup(); panelSpeaking('list'); },
   /* 자기평가 */
@@ -1365,7 +1430,6 @@ function adLoadEditor(d, isNew) {
   viewAdmin('units');
 }
 function adEditor() {
-  if (typeof adPvStop === 'function') adPvStop();
   const u = A.unit, S = [['basic', '🎧', '듣기·기본'], ['intro', '🎬', '도입'], ['speaking', '🗣️', '말하기'], ['assess', '📝', '자기평가']];
   $('#adBody').innerHTML = `<div class="uhead"><div><div class="crumb">${A.isNew ? '새 단원' : 'UNIT ' + esc(u.unit_id)}</div><h3 class="sec-title">${esc(u.unit_title || '제목 없음')}</h3></div>
     <button class="btn btn-ghost btn-sm" data-act="adBack">← 단원 목록</button></div>
@@ -1474,7 +1538,6 @@ function adTurnHtml(d, i) {
     <div class="fld"><label>핵심 키워드 (쉼표로 구분, 선택)</label><input class="txt" ${at('keywords')} value="${esc(d.keywords)}" placeholder="예: 미국,왔어요"></div></div>`;
 }
 async function adSubSpeaking() {
-  if (typeof adPvStop === 'function') adPvStop();
   if (A.isNew) return adNeedSave();
   if (!A.chars) {
     $('#adSub').innerHTML = emptyBox('등장인물을 불러오는 중…', '…');
@@ -1496,48 +1559,8 @@ async function adSubSpeaking() {
     <button class="btn btn-ghost btn-block" style="margin-top:12px" data-act="adAddTurn">＋ 대화 추가</button>
     <button class="btn btn-primary btn-block" style="margin-top:14px" data-act="adSaveDlg">말하기 내용 저장 (모든 말하기)</button>
     ${adQrHtml()}
-    <div class="pvbar"><div class="pvrow"><button class="btn btn-primary btn-sm" id="pvPlay" data-act="adPvPlay">▶ 대화 전체 미리듣기</button><button class="btn btn-ghost btn-sm" id="pvStop" data-act="adPvStop" hidden>⏹ 정지</button>
-      <label class="sw" style="margin:0"><input type="checkbox" id="pvMe" checked> 내 대사도 읽기</label>
-      <button class="btn btn-ghost btn-sm" data-act="adPvToggle" id="pvTog" style="margin-left:auto">📜 전체 대화 대사 보기 ▾</button></div>
-      <div id="pvList" class="pvlist" hidden></div></div>`;
-  adPvDraw();
+`;
 }
-/* 대화 전체 미리듣기: 등록된 대사를 TTS(또는 올린 음성)로 이어서 들려줘요 */
-const PV = { run: 0, a: null };
-function adPvSeq() {
-  const withMe = !($('#pvMe') && !$('#pvMe').checked), seq = [];
-  adSetIdx().forEach(i => {
-    const d = A.dlg[i], ch = adChById(d.character_id), name = (ch && ch.name) || d.character_name || '상대';
-    if (d.npc_line) seq.push({ k: 'npc', name, text: d.npc_line, prof: ch || null, audio: d.npc_audio_url });
-    if (withMe && d.ref_answer) seq.push({ k: 'me', name: '나', text: d.ref_answer, prof: null });
-  });
-  return seq;
-}
-function adPvDraw() {
-  const box = $('#pvList'), tg = $('#pvTog'); if (!box) return;
-  box.hidden = !A.pvOpen; if (tg) tg.textContent = A.pvOpen ? '📜 전체 대화 대사 닫기 ▴' : '📜 전체 대화 대사 보기 ▾';
-  if (!A.pvOpen) return;
-  const all = []; adSetIdx().forEach(i => { const d = A.dlg[i], ch = adChById(d.character_id); all.push({ k: 'npc', name: (ch && ch.name) || d.character_name || '상대', text: d.npc_line }); all.push({ k: 'me', name: '나 (내가 말할 대사)', text: d.ref_answer }); });
-  box.innerHTML = all.map((x, n) => `<div class="pvln ${x.k}" data-pv="${n}"><b>${esc(x.name)}</b>${esc(x.text || '(비어 있음)')}</div>`).join('');
-}
-function adPvMark(n) { document.querySelectorAll('.pvln.now').forEach(e => e.classList.remove('now')); const e = n >= 0 ? document.querySelector(`[data-pv="${n}"]`) : null; if (e) { e.classList.add('now'); e.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }
-function adPvUi(on) { const a = $('#pvPlay'), b = $('#pvStop'); if (a) a.hidden = on; if (b) b.hidden = !on; }
-function adPvStop() { PV.run++; try { speechSynthesis.cancel(); if (PV.a) PV.a.pause(); } catch (e) {} adPvUi(false); adPvMark(-1); }
-function adPvPlay() {
-  adPvStop(); const seq = adPvSeq(); if (!seq.length) return toast('들려줄 대사가 없어요. 대사를 먼저 입력해 주세요.');
-  if (!window.speechSynthesis) return toast('이 브라우저는 음성 합성을 지원하지 않아요.');
-  const withMe = seq.some(s => s.k === 'me'), run = ++PV.run; let n = 0; adPvUi(true);
-  const next = () => {
-    if (run !== PV.run) return;
-    if (n >= seq.length) { adPvUi(false); adPvMark(-1); return; }
-    const s = seq[n], idx = n++; adPvMark(A.pvOpen ? (withMe ? idx : idx * 2) : -1);
-    const gap = () => { if (run === PV.run) setTimeout(next, s.k === 'npc' ? 380 : 520); };
-    if (s.audio) { const a = new Audio(adAudioUrl(s.audio)); PV.a = a; a.onended = gap; a.onerror = () => speak(s.text, s.prof, gap, true); a.play().catch(() => speak(s.text, s.prof, gap, true)); }
-    else speak(s.text, s.prof, gap, true);
-  };
-  next();
-}
-
 function adPickChar(i, id) {
   const d = A.dlg[i], ch = adChById(id);
   d.character_id = id;
@@ -1577,7 +1600,7 @@ function adDrawChars() {
           <div class="fld"><label>성별</label><select class="txt" ${at(i, 'gender')}>${adOpts(['남', '여'], x.gender)}</select></div>
           <div class="fld"><label>연령</label><select class="txt" ${at(i, 'age')}>${adOpts(['어린이', '청년', '중장년'], x.age)}</select></div>
           <div class="fld"><label>목소리톤</label><select class="txt" ${at(i, 'tone')}>${adOpts(['활발함', '차분함', '맑은', '허스키함'], x.tone)}</select></div></div>
-        <p class="small muted" style="margin:0 0 8px">선택한 특성에 맞춰 TTS 음성의 목소리·높낮이·속도가 달라져요. 기기에 설치된 한국어 음성에 따라 차이가 날 수 있어요.</p>
+        <p class="small muted" style="margin:0 0 8px">선택한 성별·연령·목소리톤에 맞는 AI 목소리(Gemini TTS)로 읽어 줘요. 처음 만들 때는 몇 초 걸리고, 한 번 만든 음성은 저장돼 다음부터 빨라요. (AI 목소리를 쓸 수 없으면 기기 기본 음성으로 대신해요.)</p>
         <div class="fld"><label>이미지 주소 (선택)</label><input class="txt" ${at(i, 'img_url')} value="${esc(x.img_url)}" placeholder="https://…"></div>
         <div class="adrow"><button class="btn btn-ghost btn-sm" data-act="adChPrev" data-i="${i}">🔊 목소리 미리듣기</button><button class="btn btn-primary btn-sm" data-act="adChSave" data-i="${i}">저장</button><button class="btn btn-ghost btn-sm danger" data-act="adChDel" data-i="${i}">삭제</button></div></div></div></div>`).join('') || '<div class="card">' + emptyBox('등록된 등장인물이 없어요.', '인') + '</div>'}
     <button class="btn btn-ghost btn-block" style="margin-top:12px" data-act="adChAdd">＋ 등장인물 추가</button>`;
@@ -1797,9 +1820,13 @@ Object.assign(ACT, {
   adClearIntro: () => { A.unit.intro_url = ''; A.dirty.unit = 1; adSubIntro(); },
   adClearNpc: t => { A.dlg[+t.dataset.i].npc_audio_url = ''; A.dirty.dlg = 1; adSubSpeaking(); },
   adClearBg: () => { adSetBg(''); adSubSpeaking(); },
-  adChPrev: t => { const x = A.chars[+t.dataset.i]; speak(`안녕하세요. 저는 ${x.name || '등장인물'}입니다. 만나서 반갑습니다.`, x); },
-  adPvPlay: () => adPvPlay(), adPvStop: () => adPvStop(),
-  adPvToggle: () => { A.pvOpen = !A.pvOpen; adPvDraw(); },
+  adChPrev: async t => {
+    const x = A.chars[+t.dataset.i], sample = `안녕하세요. 저는 ${x.name || '등장인물'}입니다. 만나서 반갑습니다.`;
+    t.disabled = true; const old = t.textContent; t.textContent = '만드는 중…';
+    try { const r = await api('api_admin_tts', G.token, sample, { gender: x.gender, age: x.age, tone: x.tone }); toast(`AI 목소리: ${r.voice}`); playB64(r); }
+    catch (e) { toast(e.message, 5000); speak(sample, x); }
+    t.disabled = false; t.textContent = old;
+  },
   adChAdd: () => { A.chars.push({ character_id: '', name: '', title: '', img_url: '', gender: '', tone: '', age: '' }); adDrawChars(); },
   adChSave: t => adChSave(+t.dataset.i),
   adChDel: t => adChDel(+t.dataset.i),
