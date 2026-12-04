@@ -119,6 +119,13 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
 .pill.ab{border-color:var(--gold);color:#8A6717}
 .pill.ab.on{background:var(--gold);color:#fff}
 .setcard{display:grid;gap:4px;width:100%;text-align:left;margin-bottom:10px;cursor:pointer;border:1px solid var(--line)}
+.pvbar{position:sticky;bottom:0;z-index:5;margin:14px -4px 0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--paper);border-top:1px solid var(--line);box-shadow:0 -6px 18px rgba(0,0,0,.08);border-radius:16px 16px 0 0}
+.pvbar .pvrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pvlist{margin-top:10px;max-height:42vh;overflow:auto;display:grid;gap:6px}
+.pvln{padding:8px 11px;border-radius:12px;background:#fff;border:1px solid var(--line);font-size:14.5px;line-height:1.5}
+.pvln.me{background:var(--indigo-soft);margin-left:18px}
+.pvln.now{outline:2px solid var(--accent);background:var(--gold-soft)}
+.pvln b{font-size:12.5px;display:block;color:var(--ink3)}
 .chiprow{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
 .tr{display:grid;gap:10px;margin-top:6px}
 .tr .ln{padding:12px 14px;background:var(--paper);border-radius:14px;border-left:4px solid var(--indigo)}
@@ -721,7 +728,7 @@ function stageHtml() {
 }
 function paintStage() {
   const sp = G.sp, sc = sp.sc, n = sc.length, el = $('#stage'); if (!sp || !el) return;
-  const bg = G.unit.bg_url; el.style.backgroundImage = bg ? `url("${bg.replace(/"/g, '%22')}"), linear-gradient(160deg,var(--indigo2),var(--indigo))` : '';
+  const bg = sp.bg; el.style.backgroundImage = bg ? `url("${bg.replace(/"/g, '%22')}"), linear-gradient(160deg,var(--indigo2),var(--indigo))` : '';
   const t = sc[Math.min(sp.idx, n - 1)];
   const av = $('#stAv'), fig = imgUrl(t.character_img_url);
   if (fig) { av.innerHTML = ''; const im = new Image(); im.className = 'st-fig'; im.alt = t.character_name || ''; im.onerror = () => { av.innerHTML = `<div style="display:grid;place-items:center">${avatarHtml(t, true)}</div>`; }; im.src = fig; av.appendChild(im); }
@@ -745,7 +752,7 @@ function panelSpeaking(idx) {
     return;
   }
   const sc = (scripts[idx] || scripts[0]).turns;
-  G.sp = { phase: 'intro', idx: 0, segs: [], done: false, busy: false, blob: null, showMy: false, sc, pick: idx, setNo: (scripts[idx] || scripts[0]).set_no };
+  G.sp = { phase: 'intro', idx: 0, segs: [], done: false, busy: false, blob: null, showMy: false, sc, pick: idx, setNo: (scripts[idx] || scripts[0]).set_no, bg: (scripts[idx] || scripts[0]).bg_url || '' };
   el.innerHTML = `<div class="fade">
     ${G.user ? '' : '<p class="chip" style="margin:0 2px 10px">게스트 모드 · 결과는 저장되지 않아요</p>'}
     ${scripts.length > 1 ? `<div style="display:flex;align-items:center;gap:8px;margin:0 2px 10px"><b class="serif">🗣️ ${esc((scripts[idx] || scripts[0]).title || '말하기 ' + ((idx || 0) + 1))}</b><button class="btn btn-ghost btn-sm" data-act="spList" style="margin-left:auto">다른 말하기 고르기</button></div>` : ''}
@@ -775,9 +782,9 @@ function playNpc() {
   try { sp.npc && sp.npc.pause(); speechSynthesis.cancel(); } catch (e) {}
   if (t.npc_audio_url) {
     const a = new Audio(t.npc_audio_url); sp.npc = a;
-    a.onerror = () => { if (G.sp === sp) speak(t.npc_line); };
-    a.play().catch(() => { if (G.sp === sp) speak(t.npc_line); });
-  } else speak(t.npc_line);
+    a.onerror = () => { if (G.sp === sp) speak(t.npc_line, ttsProf(t)); };
+    a.play().catch(() => { if (G.sp === sp) speak(t.npc_line, ttsProf(t)); });
+  } else speak(t.npc_line, ttsProf(t));
 }
 function startSpeaking() {
   if (!navigator.mediaDevices || !window.MediaRecorder) { toast('이 브라우저는 녹음을 지원하지 않아요. 최신 Chrome 또는 Safari를 사용해 주세요.', 4500); return; }
@@ -805,14 +812,34 @@ async function againSp() {
   if (spBusy() && !(await askConfirm('녹음한 내용이 모두 사라져요. 처음부터 다시 할까요?', '처음부터'))) return;
   viewUnit('speaking');
 }
-function speak(text) {
+/* ───────── TTS: 등장인물 특성(성별·목소리톤·연령)에 따라 목소리 선택 + 높낮이·속도 조절 ───────── */
+const TTS_F = /sunhi|jimin|seohyeon|soonbok|yujin|yuna|sora|female|여성|여자|google\s*한국어/i, TTS_M = /injoon|bongjin|gookmin|hyunsu|minsu|\bmale\b|남성|남자/i;
+const ttsGender = v => TTS_F.test(v.name) ? 'f' : (TTS_M.test(v.name) ? 'm' : '');
+function ttsPlan(p) {
+  p = p || {};
+  const kos = (window.speechSynthesis ? speechSynthesis.getVoices() : []).filter(v => /^ko/i.test(v.lang));
+  const g = p.gender === '남' ? 'm' : p.gender === '여' ? 'f' : '';
+  let voice = g ? kos.find(v => ttsGender(v) === g) : null; const matched = !!voice;
+  if (!voice) voice = kos.find(v => !g || ttsGender(v) !== (g === 'm' ? 'f' : 'm')) || kos[0] || null;
+  let pitch = 1, rate = .95;
+  if (g && !matched) pitch *= g === 'm' ? .72 : 1.12;           // 맞는 성별의 목소리가 없으면 높낮이로 보정
+  if (g && matched && g === 'm') pitch *= .95;
+  if (p.age === '어린이') { pitch *= 1.3; rate *= 1.05; } else if (p.age === '중장년') { pitch *= .9; rate *= .92; }
+  if (p.tone === '활발함') { rate *= 1.12; pitch *= 1.08; } else if (p.tone === '차분함') { rate *= .88; pitch *= .95; }
+  else if (p.tone === '맑은') { pitch *= 1.12; } else if (p.tone === '허스키함') { pitch *= .8; rate *= .93; }
+  return { voice, pitch: Math.min(1.9, Math.max(.5, pitch)), rate: Math.min(1.4, Math.max(.6, rate)) };
+}
+const ttsProf = t => t ? { gender: t.character_gender || t.gender, tone: t.character_tone || t.tone, age: t.character_age || t.age } : null;
+function speak(text, prof, onend, keep) {
+  let fin = false; const done = () => { if (!fin) { fin = true; if (onend) onend(); } };
   try {
-    if (!window.speechSynthesis) return;
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text); u.lang = 'ko-KR'; u.rate = .92;
-    const v = speechSynthesis.getVoices().find(v => /^ko/i.test(v.lang)); if (v) u.voice = v;
+    if (!window.speechSynthesis) return done();
+    if (!keep) speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text), pl = ttsPlan(prof);
+    u.lang = 'ko-KR'; u.rate = pl.rate; u.pitch = pl.pitch; if (pl.voice) u.voice = pl.voice;
+    u.onend = done; u.onerror = done;
     speechSynthesis.speak(u);
-  } catch (e) {}
+  } catch (e) { done(); }
 }
 function setDock(phase) {
   const sp = G.sp; if (!sp) return; sp.dock = phase;
@@ -1338,6 +1365,7 @@ function adLoadEditor(d, isNew) {
   viewAdmin('units');
 }
 function adEditor() {
+  if (typeof adPvStop === 'function') adPvStop();
   const u = A.unit, S = [['basic', '🎧', '듣기·기본'], ['intro', '🎬', '도입'], ['speaking', '🗣️', '말하기'], ['assess', '📝', '자기평가']];
   $('#adBody').innerHTML = `<div class="uhead"><div><div class="crumb">${A.isNew ? '새 단원' : 'UNIT ' + esc(u.unit_id)}</div><h3 class="sec-title">${esc(u.unit_title || '제목 없음')}</h3></div>
     <button class="btn btn-ghost btn-sm" data-act="adBack">← 단원 목록</button></div>
@@ -1427,6 +1455,7 @@ function adSubIntro() {
 /* 2-2) 말하기: 등장인물(사전 설정)을 골라 대본 구성 */
 const adChOpt = (sel) => '<option value="">— 등장인물 선택 —</option>' + (A.chars || []).map(x => `<option value="${esc(x.character_id)}" ${x.character_id === sel ? 'selected' : ''}>${esc(x.name)}${x.title ? ' · ' + esc(x.title) : ''}</option>`).join('');
 const adChById = id => (A.chars || []).find(x => x.character_id === id);
+const adSetBg = u => { A.dlg.forEach(d => { if ((d.set_no || 1) === A.set) d.set_bg_url = u; }); A.dirty.dlg = 1; };
 const adSetIdx = () => A.dlg.map((d, i) => (d.set_no || 1) === A.set ? i : -1).filter(i => i >= 0);
 function adTurnHtml(d, i) {
   const idxs = adSetIdx(), pos = idxs.indexOf(i), n = idxs.length, at = f => `data-ad="dlg" data-i="${i}" data-f="${f}"`, ch = adChById(d.character_id);
@@ -1445,17 +1474,18 @@ function adTurnHtml(d, i) {
     <div class="fld"><label>핵심 키워드 (쉼표로 구분, 선택)</label><input class="txt" ${at('keywords')} value="${esc(d.keywords)}" placeholder="예: 미국,왔어요"></div></div>`;
 }
 async function adSubSpeaking() {
+  if (typeof adPvStop === 'function') adPvStop();
   if (A.isNew) return adNeedSave();
   if (!A.chars) {
     $('#adSub').innerHTML = emptyBox('등장인물을 불러오는 중…', '…');
     try { A.chars = await api('api_admin_listCharacters', G.token); } catch (e) { $('#adSub').innerHTML = emptyBox(e.message, '!'); return; }
   }
-  const bgp = imgUrl(A.unit.bg_url), sets = adSets(); if (sets.indexOf(A.set) < 0) A.set = sets[0];
-  const idxs = adSetIdx(), cur = A.dlg[idxs[0]] || {};
-  $('#adSub').innerHTML = `<div class="card"><b>🖼️ 말하기 배경 이미지</b>
-    <p class="small muted" style="margin-top:2px">대화 장면의 배경이에요(예: 카페, 교실, 면접장). 인물이 배경 앞에 서 있는 모습으로 나와요. 가로로 긴 사진을 권장해요(1280px 이내로 자동 조정). 단원의 모든 말하기에 같이 쓰여요.</p>
-    <div class="stage" style="min-height:150px;padding:16px;margin:10px 0;${bgp ? `background-image:url('${esc(bgp)}')` : ''}"><span class="st-title">${bgp ? '미리보기' : '배경 없음 (기본 색 배경)'}</span></div>
-    <div class="adrow"><label class="btn btn-ghost btn-sm">🖼️ 배경 이미지 올리기<input type="file" hidden accept="image/*" data-ad="file" data-kind="bg"></label>${A.unit.bg_url ? '<button class="btn btn-ghost btn-sm" data-act="adClearBg">배경 제거</button>' : ''}<button class="btn btn-primary btn-sm" data-act="adSaveUnit">배경 저장</button></div></div>
+  const sets = adSets(); if (sets.indexOf(A.set) < 0) A.set = sets[0];
+  const idxs = adSetIdx(), cur = A.dlg[idxs[0]] || {}, own = imgUrl(cur.set_bg_url), bgp = own || imgUrl(A.unit.bg_url), posn = sets.indexOf(A.set) + 1;
+  $('#adSub').innerHTML = `<div class="card"><b>🖼️ 말하기 ${posn} 배경 이미지</b>
+    <p class="small muted" style="margin-top:2px">말하기마다 다른 배경을 쓸 수 있어요(예: 카페, 교실, 면접장). 아래에서 말하기를 바꾸면 그 말하기의 배경을 설정해요. 가로로 긴 사진을 권장해요(1280px 이내로 자동 조정). 등록하지 않으면 단원 기본 배경(있다면) 또는 기본 색 배경이 나와요.</p>
+    <div class="stage" style="min-height:150px;padding:16px;margin:10px 0;${bgp ? `background-image:url('${esc(bgp)}')` : ''}"><span class="st-title">${own ? '이 말하기의 배경' : (bgp ? '단원 기본 배경 사용 중' : '배경 없음 (기본 색 배경)')}</span></div>
+    <div class="adrow"><label class="btn btn-ghost btn-sm">🖼️ 배경 이미지 올리기<input type="file" hidden accept="image/*" data-ad="file" data-kind="bg"></label>${own ? '<button class="btn btn-ghost btn-sm" data-act="adClearBg">배경 제거</button>' : ''}<button class="btn btn-primary btn-sm" data-act="adSaveDlg">저장 (모든 말하기)</button></div></div>
     <div class="card" style="margin-top:14px"><b>🗣️ 말하기 대본</b>
     <p class="small muted" style="margin-top:2px">한 단원에 말하기를 여러 개 만들 수 있어요. 학습자는 대사마다 녹음·저장한 뒤 마지막에 한 번에 제출해요. 아래에서 말하기를 고르거나 추가하세요.</p>
     <div class="chiprow" style="margin-top:10px">${sets.map((s, k) => `<button class="pill ${s === A.set ? 'on' : ''}" data-act="adSetPick" data-s="${s}">말하기 ${k + 1}</button>`).join('')}<button class="pill" data-act="adSetAdd">＋ 말하기 추가</button></div>
@@ -1465,8 +1495,49 @@ async function adSubSpeaking() {
     <div id="adTurns">${idxs.map(i => adTurnHtml(A.dlg[i], i)).join('')}</div>
     <button class="btn btn-ghost btn-block" style="margin-top:12px" data-act="adAddTurn">＋ 대화 추가</button>
     <button class="btn btn-primary btn-block" style="margin-top:14px" data-act="adSaveDlg">말하기 내용 저장 (모든 말하기)</button>
-    ${adQrHtml()}`;
+    ${adQrHtml()}
+    <div class="pvbar"><div class="pvrow"><button class="btn btn-primary btn-sm" id="pvPlay" data-act="adPvPlay">▶ 대화 전체 미리듣기</button><button class="btn btn-ghost btn-sm" id="pvStop" data-act="adPvStop" hidden>⏹ 정지</button>
+      <label class="sw" style="margin:0"><input type="checkbox" id="pvMe" checked> 내 대사도 읽기</label>
+      <button class="btn btn-ghost btn-sm" data-act="adPvToggle" id="pvTog" style="margin-left:auto">📜 전체 대화 대사 보기 ▾</button></div>
+      <div id="pvList" class="pvlist" hidden></div></div>`;
+  adPvDraw();
 }
+/* 대화 전체 미리듣기: 등록된 대사를 TTS(또는 올린 음성)로 이어서 들려줘요 */
+const PV = { run: 0, a: null };
+function adPvSeq() {
+  const withMe = !($('#pvMe') && !$('#pvMe').checked), seq = [];
+  adSetIdx().forEach(i => {
+    const d = A.dlg[i], ch = adChById(d.character_id), name = (ch && ch.name) || d.character_name || '상대';
+    if (d.npc_line) seq.push({ k: 'npc', name, text: d.npc_line, prof: ch || null, audio: d.npc_audio_url });
+    if (withMe && d.ref_answer) seq.push({ k: 'me', name: '나', text: d.ref_answer, prof: null });
+  });
+  return seq;
+}
+function adPvDraw() {
+  const box = $('#pvList'), tg = $('#pvTog'); if (!box) return;
+  box.hidden = !A.pvOpen; if (tg) tg.textContent = A.pvOpen ? '📜 전체 대화 대사 닫기 ▴' : '📜 전체 대화 대사 보기 ▾';
+  if (!A.pvOpen) return;
+  const all = []; adSetIdx().forEach(i => { const d = A.dlg[i], ch = adChById(d.character_id); all.push({ k: 'npc', name: (ch && ch.name) || d.character_name || '상대', text: d.npc_line }); all.push({ k: 'me', name: '나 (내가 말할 대사)', text: d.ref_answer }); });
+  box.innerHTML = all.map((x, n) => `<div class="pvln ${x.k}" data-pv="${n}"><b>${esc(x.name)}</b>${esc(x.text || '(비어 있음)')}</div>`).join('');
+}
+function adPvMark(n) { document.querySelectorAll('.pvln.now').forEach(e => e.classList.remove('now')); const e = n >= 0 ? document.querySelector(`[data-pv="${n}"]`) : null; if (e) { e.classList.add('now'); e.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }
+function adPvUi(on) { const a = $('#pvPlay'), b = $('#pvStop'); if (a) a.hidden = on; if (b) b.hidden = !on; }
+function adPvStop() { PV.run++; try { speechSynthesis.cancel(); if (PV.a) PV.a.pause(); } catch (e) {} adPvUi(false); adPvMark(-1); }
+function adPvPlay() {
+  adPvStop(); const seq = adPvSeq(); if (!seq.length) return toast('들려줄 대사가 없어요. 대사를 먼저 입력해 주세요.');
+  if (!window.speechSynthesis) return toast('이 브라우저는 음성 합성을 지원하지 않아요.');
+  const withMe = seq.some(s => s.k === 'me'), run = ++PV.run; let n = 0; adPvUi(true);
+  const next = () => {
+    if (run !== PV.run) return;
+    if (n >= seq.length) { adPvUi(false); adPvMark(-1); return; }
+    const s = seq[n], idx = n++; adPvMark(A.pvOpen ? (withMe ? idx : idx * 2) : -1);
+    const gap = () => { if (run === PV.run) setTimeout(next, s.k === 'npc' ? 380 : 520); };
+    if (s.audio) { const a = new Audio(adAudioUrl(s.audio)); PV.a = a; a.onended = gap; a.onerror = () => speak(s.text, s.prof, gap, true); a.play().catch(() => speak(s.text, s.prof, gap, true)); }
+    else speak(s.text, s.prof, gap, true);
+  };
+  next();
+}
+
 function adPickChar(i, id) {
   const d = A.dlg[i], ch = adChById(id);
   d.character_id = id;
@@ -1479,7 +1550,7 @@ async function adSaveDlg() {
   const miss = A.dlg.findIndex(d => !d.character_id); if (miss >= 0) return toast(`${miss + 1}번째 대화의 등장인물을 골라 주세요.`);
   setLoading(true, '저장하는 중…');
   try {
-    const rows = A.dlg.map(d => ({ set_no: d.set_no || 1, set_title: d.set_title || '', character_id: d.character_id, npc_line: d.npc_line, ref_answer: d.ref_answer, keywords: d.keywords, npc_audio_url: d.npc_audio_url }));
+    const rows = A.dlg.map(d => ({ set_no: d.set_no || 1, set_title: d.set_title || '', set_bg_url: d.set_bg_url || '', character_id: d.character_id, npc_line: d.npc_line, ref_answer: d.ref_answer, keywords: d.keywords, npc_audio_url: d.npc_audio_url }));
     const r = await api('api_admin_saveDialogues', G.token, A.unit.unit_id, rows);
     A.dirty.dlg = 0; setLoading(false); toast(`대화 ${r.saved}개를 저장했어요.` + (r.sets > 1 ? ` (말하기 ${r.sets}개)` : ''));
     // 서버가 번호를 1부터 다시 매기므로 화면도 맞춤
@@ -1493,6 +1564,7 @@ async function adChars() {
   try { A.chars = await api('api_admin_listCharacters', G.token); } catch (e) { b.innerHTML = emptyBox(e.message, '!'); return; }
   adDrawChars();
 }
+const adOpts = (list, sel) => '<option value=>선택 안 함</option>' + list.map(o => `<option value="${o}" ${o === sel ? 'selected' : ''}>${o}</option>`).join('');
 function adDrawChars() {
   const at = (i, f) => `data-ad="chr" data-i="${i}" data-f="${f}"`;
   $('#adBody').innerHTML = `<p class="small muted" style="margin:0 2px 10px">말하기 대화에서 고를 등장인물(아바타)을 미리 등록해 두세요. <b>배경 없는 PNG(상반신)</b>를 올리면 말하기 화면의 배경 앞에 자연스럽게 서 있는 모습으로 나와요. 투명 배경이 유지되고 세로 900px 이내로 줄여 저장돼요(비율 유지).</p>
@@ -1501,8 +1573,13 @@ function adDrawChars() {
         <label class="btn btn-ghost btn-sm" style="margin-top:8px">🖼️ 이미지<input type="file" hidden accept="image/*" data-ad="file" data-kind="avatar" data-i="${i}"></label></div>
       <div class="grow" style="min-width:200px"><div class="g2"><div class="fld"><label>이름</label><input class="txt" ${at(i, 'name')} value="${esc(x.name)}" maxlength="40" placeholder="예: 민지"></div>
         <div class="fld"><label>직책·소개</label><input class="txt" ${at(i, 'title')} value="${esc(x.title)}" maxlength="40" placeholder="예: 같은 반 친구"></div></div>
+        <div class="g2" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr))">
+          <div class="fld"><label>성별</label><select class="txt" ${at(i, 'gender')}>${adOpts(['남', '여'], x.gender)}</select></div>
+          <div class="fld"><label>연령</label><select class="txt" ${at(i, 'age')}>${adOpts(['어린이', '청년', '중장년'], x.age)}</select></div>
+          <div class="fld"><label>목소리톤</label><select class="txt" ${at(i, 'tone')}>${adOpts(['활발함', '차분함', '맑은', '허스키함'], x.tone)}</select></div></div>
+        <p class="small muted" style="margin:0 0 8px">선택한 특성에 맞춰 TTS 음성의 목소리·높낮이·속도가 달라져요. 기기에 설치된 한국어 음성에 따라 차이가 날 수 있어요.</p>
         <div class="fld"><label>이미지 주소 (선택)</label><input class="txt" ${at(i, 'img_url')} value="${esc(x.img_url)}" placeholder="https://…"></div>
-        <div class="adrow"><button class="btn btn-primary btn-sm" data-act="adChSave" data-i="${i}">저장</button><button class="btn btn-ghost btn-sm danger" data-act="adChDel" data-i="${i}">삭제</button></div></div></div></div>`).join('') || '<div class="card">' + emptyBox('등록된 등장인물이 없어요.', '인') + '</div>'}
+        <div class="adrow"><button class="btn btn-ghost btn-sm" data-act="adChPrev" data-i="${i}">🔊 목소리 미리듣기</button><button class="btn btn-primary btn-sm" data-act="adChSave" data-i="${i}">저장</button><button class="btn btn-ghost btn-sm danger" data-act="adChDel" data-i="${i}">삭제</button></div></div></div></div>`).join('') || '<div class="card">' + emptyBox('등록된 등장인물이 없어요.', '인') + '</div>'}
     <button class="btn btn-ghost btn-block" style="margin-top:12px" data-act="adChAdd">＋ 등장인물 추가</button>`;
 }
 async function adChSave(i) {
@@ -1622,7 +1699,7 @@ async function adUploadFile(input) {
     if (kind === 'audio') { A.audios[+input.dataset.i].audio_url = r.url; A.dirty.aud = 1; adSubBasic(); }
     else if (kind === 'npcaudio') { A.dlg[+input.dataset.i].npc_audio_url = r.url; A.dirty.dlg = 1; adSubSpeaking(); }
     else if (kind === 'video') { A.unit.intro_url = r.url; A.dirty.unit = 1; adSubIntro(); }
-    else if (kind === 'bg') { A.unit.bg_url = r.url; A.dirty.unit = 1; adSubSpeaking(); }
+    else if (kind === 'bg') { adSetBg(r.url); adSubSpeaking(); }
     else if (kind === 'avatar') { A.chars[+input.dataset.i].img_url = r.url; adDrawChars(); if (r.mime && r.mime !== 'image/png') toast('서버에 ' + r.mime + ' 형식으로 저장됐어요. 투명 배경이 사라질 수 있으니 admin.gs를 최신으로 덮어썼는지 확인해 주세요.', 7000); }
     else { G.settings.logo_url = r.url; A.setDirty = true; applySettings(); adDrawDesign(); }
     toast(r.shared ? ({ avatar: '업로드했어요. 이 카드의 저장 버튼을 눌러 반영하세요.', npcaudio: '업로드했어요. "말하기 내용 저장"을 눌러 반영하세요.' }[kind] || '업로드했어요. 저장 버튼을 눌러 반영하세요.') : '업로드는 됐지만 공유 설정에 실패했어요. Drive에서 "링크가 있는 모든 사용자"로 바꿔 주세요.', 6000);
@@ -1719,18 +1796,21 @@ Object.assign(ACT, {
   adSaveAudios: () => adSaveAudios(),
   adClearIntro: () => { A.unit.intro_url = ''; A.dirty.unit = 1; adSubIntro(); },
   adClearNpc: t => { A.dlg[+t.dataset.i].npc_audio_url = ''; A.dirty.dlg = 1; adSubSpeaking(); },
-  adClearBg: () => { A.unit.bg_url = ''; A.dirty.unit = 1; adSubSpeaking(); },
-  adChAdd: () => { A.chars.push({ character_id: '', name: '', title: '', img_url: '' }); adDrawChars(); },
+  adClearBg: () => { adSetBg(''); adSubSpeaking(); },
+  adChPrev: t => { const x = A.chars[+t.dataset.i]; speak(`안녕하세요. 저는 ${x.name || '등장인물'}입니다. 만나서 반갑습니다.`, x); },
+  adPvPlay: () => adPvPlay(), adPvStop: () => adPvStop(),
+  adPvToggle: () => { A.pvOpen = !A.pvOpen; adPvDraw(); },
+  adChAdd: () => { A.chars.push({ character_id: '', name: '', title: '', img_url: '', gender: '', tone: '', age: '' }); adDrawChars(); },
   adChSave: t => adChSave(+t.dataset.i),
   adChDel: t => adChDel(+t.dataset.i),
   adClearLogo: () => { G.settings.logo_url = ''; A.setDirty = true; applySettings(); adDrawDesign(); },
   adAddTurn: () => {
     const ids = adSetIdx(), pv = A.dlg[ids[ids.length - 1]] || {};
-    A.dlg.push({ set_no: A.set, set_title: pv.set_title || '', character_id: pv.character_id || '', character_name: pv.character_name || '', character_title: pv.character_title || '', character_img_url: pv.character_img_url || '', npc_line: '', ref_answer: '', keywords: '', npc_audio_url: '' }); A.dirty.dlg = 1; adSubSpeaking();
+    A.dlg.push({ set_no: A.set, set_title: pv.set_title || '', set_bg_url: pv.set_bg_url || '', character_id: pv.character_id || '', character_name: pv.character_name || '', character_title: pv.character_title || '', character_img_url: pv.character_img_url || '', npc_line: '', ref_answer: '', keywords: '', npc_audio_url: '' }); A.dirty.dlg = 1; adSubSpeaking();
     const l = $('#adTurns').lastElementChild; if (l) l.scrollIntoView({ behavior: 'smooth', block: 'center' });
   },
   adSetPick: t => { A.set = +t.dataset.s; adSubSpeaking(); },
-  adSetAdd: () => { const n = Math.max(0, ...A.dlg.map(d => d.set_no || 1)) + 1; A.dlg.push({ set_no: n, set_title: '', character_id: '', character_name: '', character_title: '', character_img_url: '', npc_line: '', ref_answer: '', keywords: '', npc_audio_url: '' }); A.set = n; A.dirty.dlg = 1; adSubSpeaking(); },
+  adSetAdd: () => { const n = Math.max(0, ...A.dlg.map(d => d.set_no || 1)) + 1; A.dlg.push({ set_no: n, set_title: '', set_bg_url: '', character_id: '', character_name: '', character_title: '', character_img_url: '', npc_line: '', ref_answer: '', keywords: '', npc_audio_url: '' }); A.set = n; A.dirty.dlg = 1; adSubSpeaking(); },
   adSetDel: async () => { if (!(await askConfirm('이 말하기(대화 전체)를 삭제할까요? 저장해야 반영돼요.', '삭제'))) return; A.dlg = A.dlg.filter(d => (d.set_no || 1) !== A.set); A.dirty.dlg = 1; A.set = adSets()[0]; adSubSpeaking(); },
   adTurnUp: t => { const i = +t.dataset.i, ids = adSetIdx(), p = ids.indexOf(i); if (p > 0) { const j = ids[p - 1]; [A.dlg[j], A.dlg[i]] = [A.dlg[i], A.dlg[j]]; A.dirty.dlg = 1; adSubSpeaking(); } },
   adTurnDown: t => { const i = +t.dataset.i, ids = adSetIdx(), p = ids.indexOf(i); if (p < ids.length - 1) { const j = ids[p + 1]; [A.dlg[j], A.dlg[i]] = [A.dlg[i], A.dlg[j]]; A.dirty.dlg = 1; adSubSpeaking(); } },
