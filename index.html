@@ -1459,6 +1459,28 @@ function adAudioCard(a, i) {
     <div class="fld" style="margin-top:10px"><label>또는 음원 주소 (Drive 공유 링크 / https 주소)</label><input class="txt" ${at('audio_url')} value="${esc(a.audio_url)}" placeholder="https://drive.google.com/file/d/…/view"></div>
     <div class="fld"><label>음성 대본 (한 줄에 한 문장, "화자: 대사" 형식)</label><textarea class="txt" rows="6" ${at('transcript')}>${esc(a.transcript)}</textarea></div></div>`;
 }
+function adGenHtml() {
+  const g = A.gen; if (!g || !g.open) return '';
+  if (!A.chars) return '<p class="muted small" style="margin-top:8px">등장인물을 불러오는 중…</p>';
+  if (!A.chars.length) return '<div class="card" style="margin-top:8px"><p class="small" style="color:var(--dan)">등록된 등장인물이 없어요. 먼저 <b>등장인물</b> 탭에서 추가해 주세요.</p></div>';
+  return `<div class="card" style="margin-top:8px"><p class="small muted">등록된 등장인물을 고르고 대사를 입력하면, 인물의 성별·연령·톤에 맞는 AI 목소리로 하나의 음원을 만들어 위 목록에 추가해요. (최대 12줄 · 생성에 줄당 몇 초 걸려요)</p>
+    <div class="fld"><label>음원 이름 (선택)</label><input class="txt" data-ad="gen" data-f="title" value="${esc(g.title)}" maxlength="60" placeholder="예: 대화 A"></div>
+    ${g.lines.map((l, i) => `<div class="adrow" style="align-items:flex-start;gap:6px;margin-top:8px"><select class="txt" style="flex:0 0 38%" data-ad="gen" data-f="character_id" data-i="${i}">${adChOpt(l.character_id)}</select><input class="txt" style="flex:1" data-ad="gen" data-f="text" data-i="${i}" value="${esc(l.text)}" maxlength="300" placeholder="대사 ${i + 1}"><button class="iconbtn danger" data-act="adGenDel" data-i="${i}" aria-label="줄 삭제">✕</button></div>`).join('')}
+    <div class="adrow" style="margin-top:10px"><button class="btn btn-ghost btn-sm" data-act="adGenAdd">＋ 대사 줄 추가</button></div>
+    <button class="btn btn-primary btn-block" style="margin-top:10px" id="adGenGo" data-act="adGenMake">🎙 음원 생성하기</button></div>`;
+}
+async function adGenMake() {
+  const g = A.gen, lines = g.lines.filter(l => String(l.text || '').trim());
+  if (!lines.length) return toast('대사를 한 줄 이상 입력해 주세요.');
+  if (lines.some(l => !l.character_id)) return toast('모든 줄에 등장인물을 선택해 주세요.');
+  setLoading(true, `음원을 만드는 중… (${lines.length}줄, 최대 1~2분)`);
+  try {
+    const r = await api('api_admin_makeAudio', G.token, A.unit.unit_id, lines);
+    A.audios.push({ title: g.title || '', audio_url: r.url, transcript: r.transcript }); A.dirty.aud = 1;
+    A.gen = { open: false, title: '', lines: [{ character_id: '', text: '' }, { character_id: '', text: '' }] };
+    setLoading(false); toast('음원을 만들었어요. 확인 후 "듣기 음원 저장"을 눌러 주세요.', 5000); adSubBasic();
+  } catch (e) { setLoading(false); toast(e.message, 6000); }
+}
 function adSubBasic() {
   const u = A.unit;
   $('#adSub').innerHTML = `<div class="card">
@@ -1471,6 +1493,8 @@ function adSubBasic() {
       <p class="small muted" style="margin-top:2px">한 단원에 음원을 여러 개 등록할 수 있어요. 학습자는 음원을 골라 들어요. mp3·m4a·wav, 11MB 이하(더 큰 파일은 Drive 링크).</p>
       <div id="adAuds">${A.audios.map(adAudioCard).join('') || '<p class="muted small" style="margin-top:8px">등록된 음원이 없어요.</p>'}</div>
       <button class="btn btn-ghost btn-block" style="margin-top:12px" data-act="adAudAdd">＋ 음원 추가</button>
+      <button class="btn btn-ghost btn-block" style="margin-top:10px" data-act="adGenToggle">🎙 음원 생성 ${A.gen && A.gen.open ? '▴' : '▾'}</button>
+      ${adGenHtml()}
       <button class="btn btn-primary btn-block" style="margin-top:10px" data-act="adSaveAudios">듣기 음원 저장</button></div>`}
     ${adQrHtml()}
     ${A.isNew ? '' : '<div class="card" style="margin-top:14px"><b>단원 삭제</b><p class="small muted" style="margin:4px 0 10px">단원과 말하기 시나리오·자기평가 문항이 삭제돼요. 학습자 기록은 남아요. 잠시 숨기려면 위의 "학습자에게 공개"를 끄세요.</p><button class="btn btn-ghost btn-sm danger" data-act="adDelUnit">🗑 이 단원 삭제</button></div>'}`;
@@ -1778,6 +1802,7 @@ document.addEventListener('input', e => {
   if (k === 'q') { A.q = v; const tb = $('#lrnBody'); if (tb) tb.innerHTML = adLearnerRows(); }
   else if (k === 'sort') { A.sort = v; const tb = $('#lrnBody'); if (tb) tb.innerHTML = adLearnerRows(); }
   else if (k === 'unit') { A.unit[f] = v; A.dirty.unit = 1; }
+  else if (k === 'gen') { if (f === 'title') A.gen.title = v; else if (f === 'text') A.gen.lines[i].text = v; }
   else if (k === 'aud') { A.audios[i][f] = v; A.dirty.aud = 1; }
   else if (k === 'settitle') { A.dlg.forEach(d => { if ((d.set_no || 1) === A.set) d.set_title = v; }); A.dirty.dlg = 1; }
   else if (k === 'dlg') { if (f !== 'character_id') { A.dlg[i][f] = v; A.dirty.dlg = 1; } }
@@ -1791,6 +1816,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target, k = t.dataset && t.dataset.ad; if (!k) return;
   if (k === 'file') adUploadFile(t);
+  else if (k === 'gen' && t.dataset.f === 'character_id') A.gen.lines[+t.dataset.i].character_id = t.value;
   else if (k === 'dlg' && t.dataset.f === 'character_id') adPickChar(+t.dataset.i, t.value);
   else if (k === 'allchar') { if (t.value) { adSetIdx().forEach(i => adPickChar(i, t.value)); adSubSpeaking(); } }
   else if (k === 'qs' && t.dataset.f === 'type') adSubAssess();
@@ -1814,6 +1840,14 @@ Object.assign(ACT, {
   adSub: t => { A.sub = t.dataset.sub; adEditor(); },
   adSaveUnit: () => adSaveUnit(),
   adDelUnit: () => adDelUnit(),
+  adGenToggle: async () => {
+    if (!A.gen) A.gen = { open: false, title: '', lines: [{ character_id: '', text: '' }, { character_id: '', text: '' }] };
+    A.gen.open = !A.gen.open; adSubBasic();
+    if (A.gen.open && !A.chars) { try { A.chars = await api('api_admin_listCharacters', G.token); } catch (e) { toast(e.message, 4000); } adSubBasic(); }
+  },
+  adGenAdd: () => { if (A.gen.lines.length >= 12) return toast('최대 12줄까지예요.'); A.gen.lines.push({ character_id: (A.gen.lines.slice(-1)[0] || {}).character_id === undefined ? '' : '', text: '' }); adSubBasic(); },
+  adGenDel: t => { A.gen.lines.splice(+t.dataset.i, 1); if (!A.gen.lines.length) A.gen.lines.push({ character_id: '', text: '' }); adSubBasic(); },
+  adGenMake: () => adGenMake(),
   adAudAdd: () => { A.audios.push({ title: '', audio_url: '', transcript: '' }); A.dirty.aud = 1; adSubBasic(); },
   adAudDel: async t => { if (!(await askConfirm('이 음원을 삭제할까요? (저장해야 반영돼요)', '삭제'))) return; A.audios.splice(+t.dataset.i, 1); A.dirty.aud = 1; adSubBasic(); },
   adSaveAudios: () => adSaveAudios(),
