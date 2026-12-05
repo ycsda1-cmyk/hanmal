@@ -570,7 +570,7 @@ function viewStart() {
 /* ───────── 단원 목록 ───────── */
 async function viewUnits(refresh = true) {
   cleanup(); G.unit = null; G.entered = true; renderTopbar();
-  $('#main').innerHTML = `<section class="fade"><div class="crumb">한말 · 교재</div><h2 class="sec-title">단원을 선택해 보세요</h2><p class="muted small">${G.user ? '완료한 학습이 카드에 표시돼요.' : '로그인하면 학습 이력이 저장돼요.'}</p><div class="ugrid" id="ugrid"></div></section>`;
+  $('#main').innerHTML = `<section class="fade"><div class="crumb">${esc(st().list_crumb || '한말 · 교재')}</div><h2 class="sec-title">${esc(st().list_title || '단원을 선택해 보세요')}</h2><p class="muted small">${esc(G.user ? (st().list_desc_user || '완료한 학습이 카드에 표시돼요.') : (st().list_desc_guest || '로그인하면 학습 이력이 저장돼요.'))}</p><div class="ugrid" id="ugrid"></div></section>`;
   const draw = () => {
     const g = $('#ugrid'); if (!g) return;
     if (!G.units.length) { g.innerHTML = emptyBox('공개된 단원이 아직 없어요.', '한'); return; }
@@ -1787,6 +1787,11 @@ function adDrawDesign() {
     <div class="fld"><label>시작 화면 작은 문구</label><input class="txt" ${at('tag_text')} value="${esc(s.tag_text)}" maxlength="40"></div>
     <div class="fld"><label>시작 화면 제목 (줄바꿈 가능)</label><textarea class="txt" rows="2" ${at('hero_title')} maxlength="80">${esc(s.hero_title)}</textarea></div>
     <div class="fld"><label>시작 화면 설명</label><textarea class="txt" rows="3" ${at('hero_desc')} maxlength="200">${esc(s.hero_desc)}</textarea></div>
+    <h4 class="serif adh">단원 목록 화면 문구</h4>
+    <div class="fld"><label>작은 머리말 (기본: 한말 · 교재)</label><input class="txt" ${at('list_crumb')} value="${esc(s.list_crumb)}" maxlength="30"></div>
+    <div class="fld"><label>제목 (기본: 단원을 선택해 보세요)</label><input class="txt" ${at('list_title')} value="${esc(s.list_title)}" maxlength="40"></div>
+    <div class="fld"><label>설명 · 로그인한 학습자에게</label><input class="txt" ${at('list_desc_user')} value="${esc(s.list_desc_user)}" maxlength="80"></div>
+    <div class="fld"><label>설명 · 로그인하지 않은 방문자에게</label><input class="txt" ${at('list_desc_guest')} value="${esc(s.list_desc_guest)}" maxlength="80"></div>
     <h4 class="serif adh">글꼴 · 크기</h4>
     <div class="g2"><div class="fld"><label>본문 글꼴</label><select class="txt" ${at('body_font')}>${opts('body_font')}</select></div>
     <div class="fld"><label>제목 글꼴</label><select class="txt" ${at('heading_font')}>${opts('heading_font')}</select></div></div>
