@@ -1014,19 +1014,9 @@ function viewSpResult(sum) {
     <div class="card res-top">${gauge(o, '종합')}
       <div><div class="chip ind">AI 종합 분석</div><div class="lvl" style="margin:6px 0 4px;color:${scol(o)}">${lvl(o)}</div><p class="muted">${esc(sum.summary)}</p></div></div>
     <div class="card" style="margin-top:14px"><b>🗣️ 전체 인식 결과</b><div class="tbox" style="margin-top:8px">${esc(sum.full_text)}</div><div class="small muted" style="margin-top:6px">대본과의 문자 유사도 ${sum.full_similarity}%${sum.ai_score != null ? ` · AI 평가 ${sum.ai_score}점` : ''} · 중간에 쉬거나 머뭇거려도 감점하지 않고 전체 대화로 평가해요.</div></div>
-    ${(sum.strengths && sum.strengths.length) ? `<div class="card" style="margin-top:14px">
+    ${(sum.strengths && sum.strengths.length) || (sum.weak_points && sum.weak_points.length) ? `<div class="card" style="margin-top:14px">
       ${sum.strengths && sum.strengths.length ? `<b>👍 잘한 점</b><ul class="bul">${sum.strengths.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
-</div>` : ''}
-    <h3 class="serif" style="margin:22px 2px 0;font-size:19px">💡 실력 향상을 위한 팁</h3>
-    <p class="small muted" style="margin:4px 2px 0">점수는 대화 전체로 한 번만 매겨요. 점수가 깎인 부분과 고치는 방법을 알려 드려요.</p>
-    ${(sum.tips && sum.tips.length) ? sum.tips.map(t => `<div class="card tcard">
-      <div class="q">${t.turn_no}번째 대사 · 모범답안: <b>${esc(t.ref_answer)}</b></div>
-      <div class="row">
-        ${t.lost ? `<div class="tbox" style="border-left:4px solid var(--dan)"><small>⚠️ 감점된 부분</small>${esc(t.lost)}</div>` : ''}
-        ${t.fix ? `<div class="tbox fb"><small>✏️ 이렇게 고쳐 보세요</small>${esc(t.fix)}</div>` : ''}
-      </div></div>`).join('') : `<div class="card tcard"><p style="margin:0">${o >= 90 ? '감점된 부분이 거의 없어요. 잘했어요! 🎉' : '특별히 감점된 대사를 찾지 못했어요. 아래 연습 방법을 따라 해 보세요.'}</p></div>`}
-    <div class="card tcard"><b>🎯 이렇게 연습해 보세요</b><ul class="bul">
-      ${(o >= 90 ? ['속도를 조금 올려 더 자연스럽게 이어 말해 보세요.', '모범답안 없이 상황만 보고 자기 말로 대답해 보세요.'] : ['모범답안을 먼저 소리 내어 두세 번 따라 읽어요.', '문장을 의미 단위로 끊어 천천히 또렷하게 말해요.', '막히면 멈추지 말고 아는 말로 이어서 대답해 보세요.']).map(x => `<li>${x}</li>`).join('')}</ul></div>
+      ${sum.weak_points && sum.weak_points.length ? `<b style="display:block;margin-top:12px">🎯 이렇게 보완해 보세요</b><ul class="bul">${sum.weak_points.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}</div>` : ''}
     ${G.user ? '' : `<div class="card" style="margin-top:14px;background:var(--gold-soft)"><b>게스트 모드예요</b><p class="small muted" style="margin:4px 0 10px">이 결과는 저장되지 않아요. 로그인하면 점수와 취약 단원이 계정에 쌓여요.</p><button class="btn btn-primary btn-sm" data-act="login">로그인하고 기록하기</button></div>`}
     <div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap">
       <button class="btn btn-ghost" data-act="retrySp">🔁 다시 연습</button>
