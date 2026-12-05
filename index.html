@@ -1011,23 +1011,21 @@ async function submitSpeaking() {
 function viewSpResult(sum) {
   const o = sum.overall, results = sum.turns;
   $('#panel').innerHTML = `<div class="fade">
-    <div class="card res-top">${gauge(o, '평균')}
+    <div class="card res-top">${gauge(o, '종합')}
       <div><div class="chip ind">AI 종합 분석</div><div class="lvl" style="margin:6px 0 4px;color:${scol(o)}">${lvl(o)}</div><p class="muted">${esc(sum.summary)}</p></div></div>
-    <div class="card" style="margin-top:14px"><b>🗣️ 전체 인식 결과</b><div class="tbox" style="margin-top:8px">${esc(sum.full_text)}</div><div class="small muted" style="margin-top:6px">대본과의 문자 유사도 ${sum.full_similarity}%</div></div>
+    <div class="card" style="margin-top:14px"><b>🗣️ 전체 인식 결과</b><div class="tbox" style="margin-top:8px">${esc(sum.full_text)}</div><div class="small muted" style="margin-top:6px">대본과의 문자 유사도 ${sum.full_similarity}%${sum.ai_score != null ? ` · AI 평가 ${sum.ai_score}점` : ''} · 중간에 쉬거나 머뭇거려도 감점하지 않고 전체 대화로 평가해요.</div></div>
     ${(sum.strengths && sum.strengths.length) || (sum.weak_points && sum.weak_points.length) ? `<div class="card" style="margin-top:14px">
       ${sum.strengths && sum.strengths.length ? `<b>👍 잘한 점</b><ul class="bul">${sum.strengths.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
       ${sum.weak_points && sum.weak_points.length ? `<b style="display:block;margin-top:12px">🎯 이렇게 보완해 보세요</b><ul class="bul">${sum.weak_points.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}</div>` : ''}
-    <h3 class="serif" style="margin:22px 2px 0;font-size:19px">대화별 결과</h3>
-    <p class="small muted" style="margin:4px 2px 0">모범답안과 달라도 상황에 맞는 자연스러운 대답이면 AI가 점수를 인정해요.</p>
+    <h3 class="serif" style="margin:22px 2px 0;font-size:19px">대사별 모범답안과 코멘트</h3>
+    <p class="small muted" style="margin:4px 2px 0">점수는 대화 전체로 한 번만 매겨요. 모범답안과 달라도 상황에 맞는 자연스러운 대답이면 AI가 인정해요.</p>
     ${results.map(r => `<div class="card tcard">
-      <div class="q"><span class="scorepill" style="background:${scol(r.final_score)}">${r.final_score}점</span>${r.turn_no}번째 · ${esc(r.npc_line)}</div>
+      <div class="q">${r.turn_no}번째 · ${esc(r.npc_line)}</div>
       <div class="row">
-        <div class="tbox"><small>내가 말한 문장</small>${r.heard ? esc(r.heard) : '<span class="muted">인식된 말이 없어요</span>'}</div>
         <div class="tbox model"><small>모범답안 (참고)</small>${esc(r.model_answer)}${r.ref_answer && r.ref_answer !== r.model_answer ? `<div class="small muted" style="margin-top:4px">교재 대본: ${esc(r.ref_answer)}</div>` : ''}</div>
         ${r.keywords && r.keywords.length ? `<div class="kws">${r.keywords.map(k => `<span class="kw ${k.hit ? 'y' : 'n'}">${esc(k.k)}</span>`).join('')}</div>` : ''}
         ${r.feedback ? `<div class="tbox fb"><small>교정 코멘트</small>${esc(r.feedback)}</div>` : ''}
-      </div>
-      <div class="subs"><span>문자 유사도 ${r.similarity}%</span>${r.ai_score != null ? `<span>AI 평가 ${r.ai_score}점</span>` : ''}</div></div>`).join('')}
+      </div></div>`).join('')}
     ${G.user ? '' : `<div class="card" style="margin-top:14px;background:var(--gold-soft)"><b>게스트 모드예요</b><p class="small muted" style="margin:4px 0 10px">이 결과는 저장되지 않아요. 로그인하면 점수와 취약 단원이 계정에 쌓여요.</p><button class="btn btn-primary btn-sm" data-act="login">로그인하고 기록하기</button></div>`}
     <div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap">
       <button class="btn btn-ghost" data-act="retrySp">🔁 다시 연습</button>
@@ -1382,7 +1380,7 @@ async function adLearner(id) {
       </tbody></table></div>
       <b style="display:block;margin-top:18px">최근 말하기 기록</b>
       ${d.logs.length ? d.logs.map(l => `<div class="card" style="margin-top:10px;padding:14px;box-shadow:none;border:1px solid var(--line)">
-        <div class="small muted"><span class="scorepill" style="background:${scol(l.final_score)}">${l.final_score}점</span>${esc(l.unit_title)} · ${l.turn_no}번째 · ${esc(adDate(l.created_at))}</div>
+        <div class="small muted"><span class="scorepill" style="background:${scol(l.final_score)}">${l.final_score}점</span>${esc(l.unit_title)} · ${l.turn_no ? l.turn_no + '번째' : '전체 대화'} · ${esc(adDate(l.created_at))}</div>
         <div class="tbox" style="margin-top:8px"><small>학습자 답변</small>${esc(l.stt_text)}</div>
         <div class="tbox model" style="margin-top:6px"><small>모범답안</small>${esc(l.model_answer)}</div>
         <div class="tbox fb" style="margin-top:6px"><small>AI 코멘트</small>${esc(l.feedback)}</div>
