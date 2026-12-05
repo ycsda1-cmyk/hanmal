@@ -1806,6 +1806,14 @@ async function adSaveSettings() {
   catch (e) { setLoading(false); toast(e.message, 5000); }
 }
 
+/* 관리자 미리듣기: 드라이브 주소를 브라우저가 직접 재생하지 못하면 서버를 거쳐 불러오기 */
+document.addEventListener('error', async e => {
+  const a = e.target; if (!a || a.tagName !== 'AUDIO' || !a.controls || a.dataset.fb || !G.token) return;
+  const src = a.getAttribute('src') || ''; if (!/drive\.google\.com|drive\.usercontent/.test(src)) return;
+  a.dataset.fb = '1'; toast('음원을 다른 방법으로 불러오는 중…', 4000);
+  try { const r = await api('api_admin_audioData', G.token, src); a.src = 'data:' + r.mime + ';base64,' + r.data; a.load(); }
+  catch (err) { toast(err.message, 5000); }
+}, true);
 /* ───────── 입력 · 변경 이벤트 ───────── */
 document.addEventListener('input', e => {
   const t = e.target, k = t.dataset && t.dataset.ad; if (!k || k === 'file') return;
